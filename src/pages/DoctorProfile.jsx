@@ -1,9 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
-import { Star, MapPin, Video, UserRound, Clock, ArrowLeft, Send, Sparkles } from 'lucide-react';
+import { Star, MapPin, Video, UserRound, Clock, ArrowLeft } from 'lucide-react';
 import BookingModal from '../components/BookingModal';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-import { GEMINI_API_KEY, GEMINI_MODEL } from '../config';
+import ChatbotWidget from '../components/ChatbotWidget';
 
 export default function DoctorProfile() {
   const { id } = useParams();
@@ -14,34 +13,14 @@ export default function DoctorProfile() {
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [showToast, setShowToast] = useState(false);
 
-  // Chat state
-  const [isChatOpen, setIsChatOpen] = useState(searchParams.get('chat') === 'true');
-  const [messages, setMessages] = useState([]);
-  const [inputMessage, setInputMessage] = useState('');
-  const [isAiTyping, setIsAiTyping] = useState(false);
-
-  const chatEndRef = useRef(null);
-
   useEffect(() => {
     const stored = localStorage.getItem('doctors');
     if (stored) {
       const doctors = JSON.parse(stored);
       const doc = doctors.find(d => d.id.toString() === id);
       setDoctor(doc);
-
-      if (doc && !doc.available && isChatOpen && messages.length === 0) {
-        setMessages([{
-          id: 1,
-          sender: 'ai',
-          text: `Dr. ${doc.name} is currently unavailable. I'm their AI assistant. May I have your name, contact number, and briefly describe your concern? Dr. ${doc.name} will follow up shortly.`
-        }]);
-      }
     }
-  }, [id, isChatOpen]);
-
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [id]);
 
   const handleBook = (appointmentData) => {
     const existing = JSON.parse(localStorage.getItem('appointments') || '[]');
@@ -51,61 +30,14 @@ export default function DoctorProfile() {
     setTimeout(() => setShowToast(false), 3000);
   };
 
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-    if (!inputMessage.trim()) return;
-
-    const userMsg = { id: Date.now(), sender: 'user', text: inputMessage };
-    setMessages(prev => [...prev, userMsg]);
-    setInputMessage('');
-
-    if (!doctor.available) {
-      setIsAiTyping(true);
-
-      // Check if user provided info (basic heuristic)
-      const hasNumbers = /\d/.test(userMsg.text);
-      if (hasNumbers && userMsg.text.length > 15) {
-        // Save lead
-        const leads = JSON.parse(localStorage.getItem('leads') || '[]');
-        leads.push({
-          doctorId: doctor.id,
-          patientMessage: userMsg.text,
-          timestamp: new Date().toISOString()
-        });
-        localStorage.setItem('leads', JSON.stringify(leads));
-
-        setTimeout(() => {
-          setMessages(prev => [...prev, {
-            id: Date.now(),
-            sender: 'ai',
-            text: "Thank you. I've recorded your information and sent it to the clinic. They will contact you soon."
-          }]);
-          setIsAiTyping(false);
-          setShowToast('Information sent to clinic');
-          setTimeout(() => setShowToast(false), 3000);
-        }, 1000);
-      } else {
-        setTimeout(() => {
-          setMessages(prev => [...prev, {
-            id: Date.now(),
-            sender: 'ai',
-            text: "Could you please provide your contact number and a brief description of your problem so I can pass it to the doctor?"
-          }]);
-          setIsAiTyping(false);
-        }, 1000);
-      }
-    } else {
-      // Simulate doctor response if online
-      setIsAiTyping(true);
-      setTimeout(() => {
-        setMessages(prev => [...prev, {
-          id: Date.now(),
-          sender: 'doctor',
-          text: "Hello! I am currently online. How can I assist you today?"
-        }]);
-        setIsAiTyping(false);
-      }, 1500);
-    }
+  const handleLeadSaved = (leadData) => {
+    const leads = JSON.parse(localStorage.getItem('leads') || '[]');
+    leads.push({
+      doctorId: doctor.id,
+      patientMessage: JSON.stringify(leadData),
+      timestamp: new Date().toISOString()
+    });
+    localStorage.setItem('leads', JSON.stringify(leads));
   };
 
   if (!doctor) return <div className="text-center py-20">Loading...</div>;
@@ -181,71 +113,7 @@ export default function DoctorProfile() {
           </div>
 
           {/* Chat Interface */}
-          <div id="chat-section" className="bg-white rounded-2xl shadow-sm border border-slate-100 flex flex-col flex-grow min-h-[400px] overflow-hidden">
-            <div className="bg-slate-50 border-b border-slate-100 p-4 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className={`w-3 h-3 rounded-full ${doctor.available ? 'bg-green-500' : 'bg-red-500'}`}></div>
-                <h3 className="font-bold text-slate-800">
-                  Chat with {doctor.available ? doctor.name : 'AI Assistant'}
-                </h3>
-              </div>
-              {!doctor.available && (
-                <div className="flex items-center gap-1 text-xs bg-primary/10 text-primary px-2 py-1 rounded-full font-medium">
-                  <Sparkles className="w-3 h-3" /> AI Active
-                </div>
-              )}
-            </div>
-
-            <div className="flex-grow p-4 overflow-y-auto space-y-4 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] bg-slate-50/50">
-              {messages.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-slate-400 flex-col gap-2">
-                  <Send className="w-8 h-8 opacity-50" />
-                  <p>Send a message to start chatting</p>
-                </div>
-              ) : (
-                messages.map((msg) => (
-                  <div key={msg.id} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[80%] rounded-2xl px-4 py-2 shadow-sm ${
-                      msg.sender === 'user'
-                        ? 'bg-primary text-white rounded-tr-none'
-                        : msg.sender === 'ai'
-                        ? 'bg-gradient-to-r from-secondary/20 to-secondary/10 border border-secondary/30 text-slate-800 rounded-tl-none'
-                        : 'bg-white border border-slate-100 text-slate-800 rounded-tl-none'
-                    }`}>
-                      {msg.text}
-                    </div>
-                  </div>
-                ))
-              )}
-              {isAiTyping && (
-                <div className="flex justify-start">
-                  <div className="bg-white border border-slate-100 rounded-2xl rounded-tl-none px-4 py-3 shadow-sm flex gap-1">
-                    <div className="w-2 h-2 bg-slate-300 rounded-full animate-bounce"></div>
-                    <div className="w-2 h-2 bg-slate-300 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></div>
-                    <div className="w-2 h-2 bg-slate-300 rounded-full animate-bounce" style={{ animationDelay: '0.4s' }}></div>
-                  </div>
-                </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            <form onSubmit={handleSendMessage} className="p-4 bg-white border-t border-slate-100 flex gap-2">
-              <input
-                type="text"
-                value={inputMessage}
-                onChange={(e) => setInputMessage(e.target.value)}
-                placeholder="Type your message..."
-                className="flex-grow rounded-full border-slate-200 bg-slate-50 px-4 py-2 focus:ring-primary focus:border-primary"
-              />
-              <button
-                type="submit"
-                disabled={!inputMessage.trim()}
-                className="bg-secondary hover:bg-secondary-light text-slate-900 w-10 h-10 rounded-full flex items-center justify-center transition-colors disabled:opacity-50"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </div>
+          <ChatbotWidget doctor={doctor} onLeadSaved={handleLeadSaved} />
 
         </div>
       </div>
